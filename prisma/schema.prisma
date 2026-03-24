@@ -6,40 +6,86 @@ datasource db {
   provider = "postgresql"
 }
 
+// ---------------------------------------------------------
+// ADAPTED MODELS FROM LEXIA-CORE (REAL DATA)
+// ---------------------------------------------------------
+
+enum PlanTipo {
+  starter
+  pro_admin
+  enterprise
+  profesional
+  estudio
+}
+
+enum SubscriptionStatus {
+  active
+  canceled
+  expired
+  trialing
+}
+
+enum PaymentStatus {
+  pending
+  paid
+  failed
+  refunded
+}
+
+model Tenant {
+  id            String         @id @default(cuid())
+  nombre        String
+  plan          PlanTipo       @default(starter)
+  createdAt     DateTime       @default(now()) @map("created_at")
+  updatedAt     DateTime       @updatedAt @map("updated_at")
+  subscriptions Subscription[]
+
+  @@map("tenants")
+}
+
+model Subscription {
+  id        String             @id @default(cuid())
+  tenantId  String             @map("tenant_id")
+  plan      PlanTipo
+  status    SubscriptionStatus @default(active)
+  price     Decimal            @db.Decimal(15, 2)
+  currency  String             @default("ARS")
+  billing   String             // "monthly" | "annually"
+  startDate DateTime           @map("start_date")
+  endDate   DateTime?          @map("end_date")
+  createdAt DateTime           @default(now()) @map("created_at")
+  updatedAt DateTime           @updatedAt @map("updated_at")
+
+  tenant   Tenant                @relation(fields: [tenantId], references: [id])
+  payments SubscriptionPayment[]
+
+  @@map("subscriptions")
+}
+
+model SubscriptionPayment {
+  id             String        @id @default(cuid())
+  subscriptionId String        @map("subscription_id")
+  amount         Decimal       @db.Decimal(15, 2)
+  currency       String        @default("ARS")
+  status         PaymentStatus @default(pending)
+  transactionId  String?       @map("transaction_id")
+  paymentMethod  String?       @map("payment_method")
+  paidAt         DateTime?     @map("paid_at")
+  createdAt      DateTime      @default(now()) @map("created_at")
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id])
+
+  @@map("subscription_payments")
+}
+
+// ---------------------------------------------------------
+// DASHBOARD ADMIN (SPECIFIC FOR SUBSCRIPTION BACK)
+// ---------------------------------------------------------
+
 model Admin {
   id        String   @id @default(cuid())
   email     String   @unique
   password  String
   name      String
   createdAt DateTime @default(now())
-}
-
-model Tenant {
-  id            String         @id @default(cuid())
-  nombre        String
-  email         String
-  createdAt     DateTime       @default(now())
-  subscriptions Subscription[]
-}
-
-model Subscription {
-  id        String             @id @default(cuid())
-  tenantId  String
-  plan      String             // starter, pro_admin, enterprise
-  status    String             // active, canceled, expired
-  price     Decimal            @db.Decimal(15, 2)
-  billing   String             // annually, monthly
-  startDate DateTime
-  endDate   DateTime?
-  tenant    Tenant             @relation(fields: [tenantId], references: [id])
-  payments  SubscriptionPayment[]
-}
-
-model SubscriptionPayment {
-  id             String       @id @default(cuid())
-  subscriptionId String
-  amount         Decimal      @db.Decimal(15, 2)
-  status         String       // paid, pending, failed
-  paidAt         DateTime?
-  subscription   Subscription @relation(fields: [subscriptionId], references: [id])
 }

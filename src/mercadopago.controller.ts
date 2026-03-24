@@ -21,25 +21,25 @@ export class MercadoPagoController {
             const payment = await this.mp.getPayment(body.data.id);
             const subscriptionId = payment.external_reference;
             
+            // Map Mercado Pago status to our PaymentStatus enum
             if (payment.status === 'approved' && subscriptionId) {
                 this.logger.log(`Payment approved for subscription ${subscriptionId}`);
                 
-                // Update subscription status
-                await (this.prisma as any).subscription.update({
+                // Update subscription status using Typed Client
+                await this.prisma.subscription.update({
                     where: { id: subscriptionId },
                     data: { 
                       status: 'active',
                       startDate: new Date(),
-                      // End date depends on billing, let's say 1 month/year from now
                     }
                 });
 
-                // Record the payment
-                await (this.prisma as any).subscriptionPayment.create({
+                // Record the payment using Typed Client
+                await this.prisma.subscriptionPayment.create({
                     data: {
                         subscriptionId,
-                        amount: payment.transaction_amount,
-                        status: 'paid',
+                        amount: payment.transaction_amount || 0,
+                        status: 'paid', // Usamos el valor del enum PaymentStatus
                         paidAt: new Date()
                     }
                 });
