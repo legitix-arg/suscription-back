@@ -1,6 +1,7 @@
-import { Controller, Get, Post, Body, Param, NotFoundException } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from './prisma.service';
 import { MercadoPagoService } from './mercadopago.service';
+import { PLAN_DEFS } from './plans.constants';
 
 @Controller('subscriptions')
 export class SubscriptionsController {
@@ -85,6 +86,38 @@ export class SubscriptionsController {
     });
   }
 
+  @Post('tenants')
+  async createTenant(@Body() body: { nombre: string; email: string; phone?: string; plan: string; billing: string; price: number }) {
+    const { randomUUID } = await import('crypto');
+
+    const tenant = await this.prisma.tenant.create({
+      data: {
+        id: randomUUID(),
+        nombre: body.nombre,
+        plan: body.plan as any,
+        configJson: { email: body.email, phone: body.phone ?? '' },
+      },
+    });
+
+    const endDate = new Date();
+    endDate.setMonth(endDate.getMonth() + (body.billing === 'annually' ? 12 : 1));
+
+    await this.prisma.subscription.create({
+      data: {
+        id: randomUUID(),
+        tenantId: tenant.id,
+        plan: body.plan as any,
+        status: 'active',
+        price: body.price,
+        billing: body.billing,
+        startDate: new Date(),
+        endDate,
+      },
+    });
+
+    return tenant;
+  }
+
   @Post()
   async create(@Body() data: any) {
     return this.prisma.subscription.create({
@@ -93,6 +126,76 @@ export class SubscriptionsController {
         startDate: new Date(),
       }
     });
+  }
+
+  /**
+   * Endpoint público para el checkout desde la landing page.
+   * Crea el tenant + subscription y devuelve el initPoint de MercadoPago.
+   * Para plan free devuelve { free: true }.
+   */
+  @Post('checkout-public')
+  async createPublicCheckout(@Body() body: {
+    nombre: string;
+    email: string;
+    phone?: string;
+    plan: string;
+    billing: 'monthly' | 'annually';
+  }) {
+    const planDef = PLAN_DEFS[body.plan];
+    if (!planDef) {
+      throw new BadRequestException(`Plan inválido: "${body.plan}". Planes válidos: ${Object.keys(PLAN_DEFS).join(', ')}`);
+    }
+
+    const { randomUUID } = await import('crypto');
+    const tenantId = randomUUID();
+    const subId = randomUUID();
+
+    const endDate = new Date();
+    endDate.setMonth(endDate.getMonth() + (body.billing === 'annually' ? 12 : 1));
+
+    const price = body.billing === 'annually'
+      ? planDef.precioAnual * 12   // monto total si paga el año adelantado
+      : planDef.precioMensual;
+
+    await this.prisma.tenant.create({
+      data: {
+        id: tenantId,
+        nombre: body.nombre,
+        plan: body.plan as any,
+        configJson: { email: body.email, phone: body.phone ?? '' },
+      },
+    });
+
+    await this.prisma.subscription.create({
+      data: {
+        id: subId,
+        tenantId,
+        plan: body.plan as any,
+        status: planDef.esGratis ? 'active' : 'trialing',
+        price,
+        billing: body.billing,
+        startDate: new Date(),
+        endDate: planDef.esGratis ? null : endDate,
+      },
+    });
+
+    if (planDef.esGratis) {
+      return { free: true, tenantId };
+    }
+
+    const preference = await this.mp.createSubscriptionPreference({
+      id: subId,
+      title: `Legitix ${planDef.nombre} - ${body.billing === 'annually' ? 'Anual' : 'Mensual'}`,
+      amount: price,
+      email: body.email,
+    });
+
+    return {
+      initPoint: preference.init_point,
+      preferenceId: preference.id,
+      tenantId,
+      subscriptionId: subId,
+    };
   }
 
   @Post(':id/checkout')

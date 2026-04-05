@@ -100,3 +100,78 @@ model Admin {
   name      String
   createdAt DateTime @default(now())
 }
+
+model AdminSettings {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  value     String
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("admin_settings")
+}
+
+model SupportMessage {
+  id         String   @id @default(cuid())
+  tenantId   String   @map("tenant_id")
+  tenantName String   @map("tenant_name")
+  content    String
+  fromAdmin  Boolean  @default(false) @map("from_admin")
+  read       Boolean  @default(false)
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@map("support_messages")
+}
+
+// ---------------------------------------------------------
+// CRM & ACTIVITY LOG
+// ---------------------------------------------------------
+
+enum LeadStage {
+  free_trial    // Registrado en plan free, sin contacto
+  contacted     // Se le envió primer contacto
+  demo_done     // Demo realizada
+  negotiating   // En negociación de precio/plan
+  converted     // Convirtió a plan pago
+  lost          // Perdido / no interesado
+}
+
+enum ActivityType {
+  tenant_created
+  subscription_created
+  subscription_canceled
+  payment_received
+  payment_failed
+  plan_changed
+  support_message
+  lead_stage_changed
+  note_added
+  manual
+}
+
+model ActivityLog {
+  id          String       @id @default(cuid())
+  type        ActivityType
+  description String
+  tenantId    String?      @map("tenant_id")
+  tenantName  String?      @map("tenant_name")
+  meta        Json         @default("{}") // extra context (old plan, amount, etc.)
+  createdAt   DateTime     @default(now()) @map("created_at")
+
+  @@index([tenantId])
+  @@index([createdAt])
+  @@map("activity_log")
+}
+
+model LeadNote {
+  id         String    @id @default(cuid())
+  tenantId   String    @map("tenant_id")
+  tenantName String    @map("tenant_name")
+  stage      LeadStage @default(free_trial)
+  note       String?
+  nextAction String?   @map("next_action") // "Llamar el lunes", "Enviar pricing", etc.
+  nextDate   DateTime? @map("next_date")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+
+  @@map("lead_notes")
+}

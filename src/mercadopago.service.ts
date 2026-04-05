@@ -9,14 +9,26 @@ export class MercadoPagoService {
 
   constructor(private readonly configService: ConfigService) {
     const accessToken = this.configService.get<string>('MERCADOPAGO_ACCESS_TOKEN');
-    
+
     if (!accessToken) {
-      this.logger.warn('MERCADOPAGO_ACCESS_TOKEN not found in environment');
+      this.logger.warn('MERCADOPAGO_ACCESS_TOKEN no está configurado en .env');
     }
 
     this.client = new MercadoPagoConfig({
       accessToken: accessToken || 'TEST-ACCESS-TOKEN',
     });
+  }
+
+  private get frontendUrl(): string {
+    return this.configService.get('FRONTEND_URL') || 'http://localhost:3000';
+  }
+
+  private get backendUrl(): string {
+    return this.configService.get('BACKEND_URL') || 'http://localhost:3002';
+  }
+
+  private get isProduction(): boolean {
+    return !this.frontendUrl.includes('localhost');
   }
 
   async createSubscriptionPreference(params: {
@@ -26,36 +38,42 @@ export class MercadoPagoService {
     email: string;
   }) {
     const preference = new Preference(this.client);
-    
-    try {
-      const response = await preference.create({
-        body: {
-          items: [
-            {
-              id: params.id,
-              title: params.title,
-              quantity: 1,
-              unit_price: Number(params.amount),
-              currency_id: 'ARS',
-            },
-          ],
-          payer: {
-            email: params.email,
-          },
-          back_urls: {
-            success: `${this.configService.get('FRONTEND_URL') || 'http://localhost:3000'}/checkout/success`,
-            failure: `${this.configService.get('FRONTEND_URL') || 'http://localhost:3000'}/checkout/error`,
-            pending: `${this.configService.get('FRONTEND_URL') || 'http://localhost:3000'}/checkout/pending`,
-          },
-          auto_return: 'approved',
-          notification_url: `${this.configService.get('BACKEND_URL') || 'http://localhost:3002'}/mercadopago/webhook`,
-          external_reference: params.id,
+
+    // En test/localhost MP bloquea auto_return y no puede llamar a notification_url
+    const body: Record<string, any> = {
+      items: [
+        {
+          id: params.id,
+          title: params.title,
+          quantity: 1,
+          unit_price: Number(params.amount),
+          currency_id: 'ARS',
         },
-      });
-      
+      ],
+      back_urls: {
+        success: `${this.frontendUrl}/checkout/success`,
+        failure: `${this.frontendUrl}/checkout/failure`,
+        pending: `${this.frontendUrl}/checkout/pending`,
+      },
+      external_reference: params.id,
+    };
+
+    // Payer email: en test mode NO enviarlo si puede coincidir con la cuenta MP
+    // (causa PA_UNAUTHORIZED_RESULT_FROM_POLICIES). En producción sí lo incluimos.
+    if (this.isProduction) {
+      body.payer = { email: params.email };
+      body.auto_return = 'approved';
+      body.notification_url = `${this.backendUrl}/mercadopago/webhook`;
+    }
+
+    this.logger.debug(`Creando preferencia MP${this.isProduction ? ' (prod)' : ' (test)'}: ${params.title} — $${params.amount}`);
+
+    try {
+      const response = await preference.create({ body: body as any });
+      this.logger.log(`Preferencia creada: ${response.id}`);
       return response;
     } catch (error) {
-      this.logger.error('Error creating MP preference:', error);
+      this.logger.error('Error creando preferencia MP:', error);
       throw error;
     }
   }
